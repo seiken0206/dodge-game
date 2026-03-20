@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <!-- スマホで画面サイズを正しく認識させる -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>避けゲー</title>
+  <style>
+    /* ==============================
+       基本レイアウト
+       ============================== */
+
+    /* スクロールを禁止し、画面全体をゲームエリアに使う */
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #111;
+      font-family: sans-serif;
+      color: white;
+      height: 100vh;
+      height: 100dvh; /* iOS のアドレスバーを除いた正確な高さ */
+      overflow: hidden; /* スクロール禁止 */
+    }
+
+    body {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    /* ==============================
+       スコアエリア（上部）
+       ============================== */
+    #score-area {
+      padding: 8px 16px;
+      font-size: 16px;
+      text-align: center;
+      flex-shrink: 0; /* 高さを縮めない */
+    }
+
+    /* 難易度ラベル（スコア横に表示） */
+    #difficulty-label {
+      margin-left: 10px;
+      color: #ffd32a;
+      font-size: 14px;
+      font-weight: bold;
+    }
+
+    /* ==============================
+       キャンバスエリア（中央・残りの高さをすべて使う）
+       ============================== */
+
+    /* 上下のエリアを除いた残りのスペースをすべて使う */
+    #canvas-area {
+      flex: 1;
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    /* canvas と overlay を包むラッパー（JS で scale される） */
+    #canvas-wrapper {
+      position: relative;
+      width: 400px;
+      height: 500px;
+      transform-origin: center center;
+      flex-shrink: 0;
+    }
+
+    /* ゲームキャンバス */
+    #gameCanvas {
+      background: #1a1a2e;
+      border: 2px solid #444;
+      display: block;
+    }
+
+    /* ==============================
+       オーバーレイ（スタート・ゲームオーバー画面）
+       ============================== */
+    #overlay {
+      position: absolute;
+      background: rgba(0, 0, 0, 0.75);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      color: white;
+      font-size: 22px;
+      gap: 14px;
+    }
+
+    #overlay h2 {
+      margin: 0;
+      font-size: 34px;
+      color: #ff6b6b;
+    }
+
+    #overlay button {
+      padding: 12px 32px;
+      font-size: 18px;
+      background: #4ecdc4;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      color: #111;
+      font-weight: bold;
+      min-height: 44px; /* スマホのタップ最小推奨サイズ */
+    }
+
+    #overlay button:hover {
+      background: #38b2ac;
+    }
+
+    /* 難易度選択ボタンのエリア */
+    #difficulty-select {
+      display: flex;
+      gap: 8px;
+    }
+
+    /* 難易度ボタン */
+    .diff-btn {
+      padding: 10px 14px !important;
+      font-size: 14px !important;
+      background: #555 !important;
+      color: white !important;
+      border-radius: 8px;
+      min-height: 44px !important; /* タップしやすいサイズ */
+    }
+
+    /* 選択中の難易度ボタンを黄色で強調 */
+    .diff-btn.selected {
+      background: #ffd32a !important;
+      color: #111 !important;
+    }
+
+    /* ==============================
+       タッチ操作ボタン（下部）
+       ============================== */
+    #touch-controls {
+      display: flex;
+      gap: 16px;
+      padding: 12px 0;
+      flex-shrink: 0; /* 高さを縮めない */
+      align-items: center;
+    }
+
+    /* 左右移動ボタン */
+    .move-btn {
+      width: 130px;
+      height: 60px;
+      font-size: 22px;
+      font-weight: bold;
+      background: #4ecdc4;
+      color: #111;
+      border: none;
+      border-radius: 12px;
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      min-height: 44px; /* タップ最小推奨サイズ */
+    }
+
+    .move-btn:active {
+      background: #38b2ac;
+    }
+
+    /* 一時停止ボタン */
+    #pause-btn {
+      width: 60px;
+      height: 60px;
+      font-size: 22px;
+      background: #888;
+      color: white;
+      border: none;
+      border-radius: 12px;
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      min-height: 44px;
+    }
+
+    #pause-btn:active {
+      background: #666;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="score-area">
+    スコア: <span id="score">0</span>　ハイスコア: <span id="highscore">0</span>
+    <!-- ゲーム中に現在の難易度を表示する -->
+    <span id="difficulty-label"></span>
+  </div>
+
+  <!-- ゲーム描画エリア（#canvas-area が残りの高さを占有し、#canvas-wrapper を中央に配置） -->
+  <div id="canvas-area">
+    <!-- このラッパーが JS で scale() される。内部座標は常に 400x500 -->
+    <div id="canvas-wrapper">
+      <canvas id="gameCanvas" width="400" height="500"></canvas>
+
+      <!-- ゲームオーバー・スタート画面（オーバーレイ） -->
+      <div id="overlay" style="width:400px; height:500px; top:0; left:0;">
+        <h2 id="overlay-title">避けゲー</h2>
+        <p id="overlay-message">← → キーでプレイヤーを動かして敵を避けよう！</p>
+
+        <!-- 難易度選択ボタン（デフォルトは「ふつう」） -->
+        <div id="difficulty-select">
+          <button class="diff-btn" onclick="selectDifficulty('easy')">かんたん</button>
+          <button class="diff-btn selected" id="btn-normal" onclick="selectDifficulty('normal')">ふつう</button>
+          <button class="diff-btn" onclick="selectDifficulty('hard')">むずかしい</button>
+        </div>
+
+        <button id="start-btn" onclick="startGame()">スタート</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- スマホ・タッチ操作用ボタン -->
+  <!-- mousedown/mouseup はPC、touchstart/touchend はスマホ対応 -->
+  <div id="touch-controls">
+    <button class="move-btn"
+      onmousedown="keys.ArrowLeft=true"  onmouseup="keys.ArrowLeft=false"
+      ontouchstart="keys.ArrowLeft=true" ontouchend="keys.ArrowLeft=false">
+      ◀ 左
+    </button>
+
+    <!-- 一時停止ボタン（スマホ向け）。左右ボタンの間に配置 -->
+    <button id="pause-btn" onclick="togglePause()">⏸</button>
+
+    <button class="move-btn"
+      onmousedown="keys.ArrowRight=true"  onmouseup="keys.ArrowRight=false"
+      ontouchstart="keys.ArrowRight=true" ontouchend="keys.ArrowRight=false">
+      右 ▶
+    </button>
+  </div>
+
+</body>
+
+<script>
+  // ---- 効果音の準備（Web Audio API） ----
+  // AudioContext はユーザー操作後に作ることでスマホの制限を回避する
+  let audioCtx = null;
+
+  // 音を鳴らす汎用関数
+  // frequency: 音の高さ（Hz）、duration: 音の長さ（秒）、type: 波形の種類
+  function playSound(frequency, duration, type = 'sine') {
+    // まだ AudioContext がなければここで作る（初回のユーザー操作後に実行される）
+    if (!audioCtx) {
+      audioCtx = new AudioContext();
+    }
+
+    const oscillator = audioCtx.createOscillator(); // 音を発生させるノード
+    const gainNode = audioCtx.createGain();          // 音量を調整するノード
+
+    oscillator.connect(gainNode);
+    gainNode.connect(audioCtx.destination); // スピーカーへ出力
+
+    oscillator.type = type;
+    oscillator.frequency.setValueAtTime(frequency, audioCtx.currentTime);
+
+    // 音が急に切れないよう、終わり際に音量をフェードアウトさせる
+    gainNode.gain.setValueAtTime(0.3, audioCtx.currentTime);
+    gainNode.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+
+    oscillator.start(audioCtx.currentTime);
+    oscillator.stop(audioCtx.currentTime + duration);
+  }
+
+  // ---- 難易度の設定 ----
+  // spawnStart: 最初の出現間隔（フレーム数）、spawnMin: 最小間隔、speedMult: 速度の倍率
+  const DIFFICULTY_SETTINGS = {
+    easy:   { spawnStart: 80, spawnMin: 30, speedMult: 0.7 },
+    normal: { spawnStart: 60, spawnMin: 20, speedMult: 1.0 },
+    hard:   { spawnStart: 35, spawnMin: 12, speedMult: 1.5 },
+  };
+
+  let difficulty = 'normal'; // 現在選択中の難易度
+
+  // 難易度ボタンをクリックしたときの処理
+  function selectDifficulty(selected) {
+    difficulty = selected;
+    // すべての難易度ボタンから selected クラスを外す
+    document.querySelectorAll('.diff-btn').forEach(btn => btn.classList.remove('selected'));
+    // クリックされたボタンだけ selected クラスをつける
+    event.target.classList.add('selected');
+  }
+
+  // ---- 敵の種類の定義 ----
+  // 通常・大きい・速いの3種類。見た目で区別できるよう色・サイズが異なる
+  const ENEMY_TYPES = [
+    { width: 30, height: 30, color: '#ff6b6b', speedBonus: 0   }, // 通常（赤）
+    { width: 50, height: 50, color: '#ff9f43', speedBonus: -1  }, // 大きい（オレンジ）・少し遅め
+    { width: 20, height: 20, color: '#ffd32a', speedBonus: 3   }, // 速い（黄色）・小さくて速い
+  ];
+
+  // ---- キャンバスの準備 ----
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+
+  // ---- ゲームの状態を管理する変数 ----
+  let score = 0;
+  let highScore = parseInt(localStorage.getItem('highScore')) || 0;
+  let gameRunning = false;
+  let isPaused = false;  // 一時停止中かどうか
+  let animationId = null;
+
+  // ---- プレイヤーの情報 ----
+  const player = {
+    x: 175,       // 横位置
+    y: 440,       // 縦位置（下の方に固定）
+    width: 50,
+    height: 50,
+    speed: 6,     // 移動速度
+    color: '#4ecdc4'
+  };
+
+  // ---- 敵リスト（複数の敵を配列で管理） ----
+  let enemies = [];
+
+  // ---- 何フレームごとに敵を出すか ----
+  let spawnInterval = 60;
+  let frameCount = 0;
+
+  // ---- キーの入力状態を記録する ----
+  const keys = {
+    ArrowLeft: false,
+    ArrowRight: false
+  };
+
+  // キーを押したとき
+  document.addEventListener('keydown', (e) => {
+    if (e.key in keys) keys[e.key] = true;
+    if (e.key === ' ') togglePause(); // スペースキーで一時停止 / 再開
+  });
+
+  // キーを離したとき
+  document.addEventListener('keyup', (e) => {
+    if (e.key in keys) keys[e.key] = false;
+  });
+
+  // ---- 一時停止 / 再開を切り替える ----
+  function togglePause() {
+    if (!gameRunning) return; // ゲーム中でなければ何もしない
+
+    isPaused = !isPaused;
+
+    if (isPaused) {
+      // 一時停止：アニメーションを止めて PAUSED を表示
+      cancelAnimationFrame(animationId);
+      drawPaused();
+    } else {
+      // 再開：ゲームループを再スタート
+      gameLoop();
+    }
+  }
+
+  // ---- 一時停止中の表示をキャンバスに描く ----
+  function drawPaused() {
+    // 半透明の黒を現在の画面に重ねる
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.textAlign = 'center';
+
+    ctx.fillStyle = 'white';
+    ctx.font = 'bold 48px sans-serif';
+    ctx.fillText('PAUSED', canvas.width / 2, canvas.height / 2);
+
+    ctx.fillStyle = '#aaa';
+    ctx.font = '18px sans-serif';
+    ctx.fillText('スペースキーまたは ⏸ で再開', canvas.width / 2, canvas.height / 2 + 44);
+  }
+
+  // ---- スコア表示を更新する ----
+  function updateScoreDisplay() {
+    document.getElementById('score').textContent = score;
+    document.getElementById('highscore').textContent = highScore;
+  }
+
+  // ---- ゲームスタート ----
+  function startGame() {
+    // 初期化（spawnInterval は選択した難易度の値を使う）
+    score = 0;
+    frameCount = 0;
+    spawnInterval = DIFFICULTY_SETTINGS[difficulty].spawnStart;
+    enemies = [];
+    player.x = 175;
+    gameRunning = true;
+    isPaused = false;
+
+    // 難易度ラベルを更新（スコアの横に表示）
+    const labelMap = { easy: 'かんたん', normal: 'ふつう', hard: 'むずかしい' };
+    document.getElementById('difficulty-label').textContent = '【' + labelMap[difficulty] + '】';
+
+    // オーバーレイを非表示
+    document.getElementById('overlay').style.display = 'none';
+
+    // ③ スタート音：高め → 低め → 高めの3音で「開始！」感を出す
+    playSound(523, 0.1);                          // ド
+    setTimeout(() => playSound(659, 0.1), 100);   // ミ
+    setTimeout(() => playSound(784, 0.15), 200);  // ソ
+
+    updateScoreDisplay();
+
+    // ゲームループを開始
+    gameLoop();
+  }
+
+  // ---- 敵を1体追加する ----
+  function spawnEnemy() {
+    // ENEMY_TYPES からランダムに1種類を選ぶ
+    const type = ENEMY_TYPES[Math.floor(Math.random() * ENEMY_TYPES.length)];
+
+    // 横位置をランダムに決める（画面内に収まるよう調整）
+    const x = Math.random() * (canvas.width - type.width);
+
+    // 基本速度（2〜4）に種類ごとのボーナスと難易度倍率をかける
+    const baseSpeed = (2 + Math.random() * 2 + type.speedBonus) * DIFFICULTY_SETTINGS[difficulty].speedMult;
+
+    enemies.push({
+      x: x,
+      y: -type.height,   // 画面の上（見えない位置）からスタート
+      width: type.width,
+      height: type.height,
+      speed: Math.max(1, baseSpeed), // 最低速度は 1 に保つ
+      color: type.color
+    });
+  }
+
+  // ---- 当たり判定（矩形同士が重なっているか） ----
+  function isColliding(a, b) {
+    return (
+      a.x < b.x + b.width &&
+      a.x + a.width > b.x &&
+      a.y < b.y + b.height &&
+      a.y + a.height > b.y
+    );
+  }
+
+  // ---- ゲームオーバー処理 ----
+  function gameOver() {
+    gameRunning = false;
+    cancelAnimationFrame(animationId);
+
+    // ハイスコア更新
+    if (score > highScore) {
+      highScore = score;
+      localStorage.setItem('highScore', highScore);
+    }
+    updateScoreDisplay();
+
+    // ② ゲームオーバー音：低い「ブー」を2段階で鳴らす
+    playSound(220, 0.3, 'sawtooth');
+    setTimeout(() => playSound(150, 0.5, 'sawtooth'), 250);
+
+    // オーバーレイを表示
+    document.getElementById('overlay-title').textContent = 'ゲームオーバー';
+    document.getElementById('overlay-message').textContent = `スコア: ${score}`;
+    document.getElementById('start-btn').textContent = 'もう一度';
+    document.getElementById('overlay').style.display = 'flex';
+  }
+
+  // ---- 毎フレームの更新処理 ----
+  function update() {
+    frameCount++;
+
+    // プレイヤーの移動
+    if (keys.ArrowLeft && player.x > 0) {
+      player.x -= player.speed;
+    }
+    if (keys.ArrowRight && player.x + player.width < canvas.width) {
+      player.x += player.speed;
+    }
+
+    // 一定フレームごとに敵を出す
+    if (frameCount % spawnInterval === 0) {
+      spawnEnemy();
+
+      // スコアが上がるにつれて敵の出現頻度を上げる（下限は難易度ごとに異なる）
+      const spawnMin = DIFFICULTY_SETTINGS[difficulty].spawnMin;
+      if (spawnInterval > spawnMin) {
+        spawnInterval = Math.max(spawnMin, spawnInterval - 2);
+      }
+    }
+
+    // 敵の移動と判定
+    for (let i = enemies.length - 1; i >= 0; i--) {
+      enemies[i].y += enemies[i].speed;
+
+      // 画面下を通り過ぎた敵を削除してスコア加算
+      if (enemies[i].y > canvas.height) {
+        enemies.splice(i, 1);
+        score++;
+        updateScoreDisplay();
+        // ① 回避音：軽い「ピッ」
+        playSound(880, 0.08);
+        continue;
+      }
+
+      // プレイヤーと当たったらゲームオーバー
+      if (isColliding(player, enemies[i])) {
+        gameOver();
+        return;
+      }
+    }
+  }
+
+  // ---- プレイヤーを宇宙船として描画する ----
+  // ヒットボックス（player.x, player.y, width:50, height:50）は変えず、見た目だけ改善
+  function drawPlayer() {
+    const px = player.x;
+    const py = player.y;
+    const w  = player.width;   // 50
+    const h  = player.height;  // 50
+    const cx = px + w / 2;     // 機体の中心X
+
+    // ① エンジンの炎（ヒットボックスの下にはみ出す）
+    // グラデーションで炎っぽく見せる
+    const flame = ctx.createLinearGradient(cx, py + h, cx, py + h + 14);
+    flame.addColorStop(0, '#ff9500');
+    flame.addColorStop(1, 'rgba(255, 80, 0, 0)');
+    ctx.fillStyle = flame;
+    ctx.beginPath();
+    ctx.moveTo(cx - 7, py + h);
+    ctx.lineTo(cx,     py + h + 14); // 炎の先端
+    ctx.lineTo(cx + 7, py + h);
+    ctx.closePath();
+    ctx.fill();
+
+    // ② 左右の翼
+    ctx.fillStyle = '#2a9d8f';
+    // 左翼
+    ctx.beginPath();
+    ctx.moveTo(cx - 10, py + h * 0.5);
+    ctx.lineTo(px,      py + h * 0.85);
+    ctx.lineTo(cx - 8,  py + h);
+    ctx.closePath();
+    ctx.fill();
+    // 右翼
+    ctx.beginPath();
+    ctx.moveTo(cx + 10, py + h * 0.5);
+    ctx.lineTo(px + w,  py + h * 0.85);
+    ctx.lineTo(cx + 8,  py + h);
+    ctx.closePath();
+    ctx.fill();
+
+    // ③ メインボディ（先端が上の六角形っぽい形）
+    ctx.fillStyle = '#4ecdc4';
+    ctx.beginPath();
+    ctx.moveTo(cx,      py + 2);         // 先端
+    ctx.lineTo(cx + 13, py + h * 0.55); // 右肩
+    ctx.lineTo(cx + 10, py + h);        // 右下
+    ctx.lineTo(cx - 10, py + h);        // 左下
+    ctx.lineTo(cx - 13, py + h * 0.55); // 左肩
+    ctx.closePath();
+    ctx.fill();
+
+    // ④ コックピットの窓（水色の円）
+    ctx.fillStyle = '#a8f0ff';
+    ctx.beginPath();
+    ctx.arc(cx, py + h * 0.38, 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // ⑤ 窓の光沢（小さな白い点）
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+    ctx.beginPath();
+    ctx.arc(cx - 2, py + h * 0.34, 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // ---- 描画処理 ----
+  function draw() {
+    // 背景をクリア
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // プレイヤーを描画
+    drawPlayer();
+
+    // 敵を描画（赤い四角）
+    for (const enemy of enemies) {
+      ctx.fillStyle = enemy.color;
+      ctx.fillRect(enemy.x, enemy.y, enemy.width, enemy.height);
+    }
+  }
+
+  // ---- ゲームループ（毎フレーム呼ばれる） ----
+  function gameLoop() {
+    if (!gameRunning) return;
+
+    update();
+    draw();
+
+    // 次のフレームを予約
+    animationId = requestAnimationFrame(gameLoop);
+  }
+
+  // ---- 画面サイズに合わせてキャンバスをスケールする ----
+  // canvas の内部座標（400x500）は変えず、CSS の scale() で見た目だけ拡縮する
+  function resizeCanvas() {
+    const area = document.getElementById('canvas-area');
+    const wrapper = document.getElementById('canvas-wrapper');
+
+    // 利用可能なスペースと元のゲームサイズを比べてスケールを決める
+    const scaleX = area.clientWidth / 400;
+    const scaleY = area.clientHeight / 500;
+    const scale = Math.min(scaleX, scaleY); // 縦横ともに収まる最大スケール
+
+    wrapper.style.transform = `scale(${scale})`;
+  }
+
+  // 起動時・画面回転・リサイズ時に実行
+  window.addEventListener('resize', resizeCanvas);
+  resizeCanvas();
+
+  // ---- 起動時にハイスコアを表示 ----
+  updateScoreDisplay();
+</script>
+
+</html>
